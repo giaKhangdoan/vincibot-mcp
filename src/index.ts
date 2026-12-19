@@ -388,6 +388,129 @@ server.registerTool(
   () => run(async () => json(await robotAction(session, { kind: "stop" }))),
 );
 
+// ---- Python editor (vinci.matatastudio.com/python/) ----
+const READ_ONLY = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+
+/** The CodeMirror 6 view of the Python editor; page-side helpers are passed as source text. */
+const PY_VIEW = `(() => { const t = document.querySelector('.cm-content')?.cmTile; let o = t; while (o && !o.view) o = o.parent; if (!o) throw new Error('Python editor view not found'); return o.view; })()`;
+
+server.registerTool(
+  "python_status",
+  { annotations: READ_ONLY, description: "Open the Python editor tab (vinci.matatastudio.com/python/) if needed and report its url, title, line count, and the visible buttons.", inputSchema: {} },
+  () =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      return json(
+        await page.evaluate(`(() => { const v = ${PY_VIEW}; return { url: location.href, title: document.querySelector('input')?.value ?? null, lines: v.state.doc.lines, chars: v.state.doc.length,
+          buttons: [...document.querySelectorAll('button')].map(b => (b.getAttribute('aria-label') || b.innerText || b.title || '').trim().replace(/\\n/g, '/')).filter(Boolean).slice(0, 60) }; })()`),
+      );
+    }),
+);
+
+server.registerTool(
+  "get_python",
+  { annotations: READ_ONLY, description: "Read the Python program open in the Python editor.", inputSchema: {} },
+  () => run(async () => ({ content: [{ type: "text", text: await (await session.getPythonPage()).evaluate<string>(`${PY_VIEW}.state.doc.toString()`) }] })),
+);
+
+server.registerTool(
+  "set_python",
+  {
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
+    description: "Replace the whole Python program in the Python editor (vinci.matatastudio.com/python/). Overwrites: call get_python first if it may hold the user's work.",
+    inputSchema: { code: z.string().describe("Complete Python program") },
+  },
+  ({ code }) =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      const lines = await page.evaluate<number>(
+        `(() => { const v = ${PY_VIEW}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(code)} } }); return v.state.doc.lines; })()`,
+      );
+      return json({ replaced: true, lines });
+    }),
+);
+
+server.registerTool(
+  "python_click",
+  {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    description: "Click a button of the Python editor by its aria-label or visible text (see python_status for the names), with a real click so connect/chooser dialogs open. For buttons that send a program to the robot, only use it when the user asked to.",
+    inputSchema: { label: z.string().min(1).describe("Exact aria-label or text of the button") },
+  },
+  ({ label }) =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      const button = page.getByRole("button", { name: label, exact: true }).first();
+      if (!(await button.count())) throw new Error(`No button named "${label}" (see python_status)`);
+      await button.click({ timeout: 10_000 });
+      return json({ clicked: label });
+    }),
+);
+
+server.registerTool(
+  "python_screenshot",
+  { annotations: READ_ONLY, description: "Screenshot of the Python editor tab.", inputSchema: {} },
+  () =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      return { content: [{ type: "image", data: (await page.screenshot({ type: "jpeg", quality: 70 })).toString("base64"), mimeType: "image/jpeg" }] };
+    }),
+);
+
+/** Text of whatever dialog or toast the Python editor is showing, to report what a click did. */
+const PY_NOTICES = `[...document.querySelectorAll('[role=dialog],[role=alert],[role=status],.chakra-modal__body,.chakra-toast,.ant-message,.ant-modal-body')].map(e => e.innerText.trim().slice(0, 300)).filter(Boolean)`;
+
+server.registerTool(
+  "python_connect",
+  {
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    description:
+      "Press the Python editor's connect button for USB or Bluetooth (a real click, so the browser's device chooser opens). The user must pick the robot in the chooser; then check python_screenshot or python_status.",
+    inputSchema: { via: z.enum(["usb", "ble"]).default("usb") },
+  },
+  ({ via }) =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      // The chain icon (bottom left) expands into a USB and a Bluetooth icon to its right. The three
+      // overlap in the DOM, so click by position: icons are chain, usb, ble from left to right.
+      const icons = () =>
+        page.evaluate<Array<{ x: number; y: number }>>(
+          `[...document.querySelectorAll('img')].map(i => i.getBoundingClientRect()).filter(r => r.width > 0 && r.y > innerHeight - 160 && r.x < innerWidth / 2).sort((a, b) => a.x - b.x).map(r => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 }))`,
+        );
+      let found = await icons();
+      if (!found.length) throw new Error("No connect button on the Python editor (already connected, or the page changed): see python_screenshot.");
+      if (found.length < 3) {
+        await page.mouse.click(found[0].x, found[0].y);
+        await new Promise((r) => setTimeout(r, 600));
+        found = await icons();
+      }
+      if (found.length < 3) throw new Error("The connect options did not expand: see python_screenshot.");
+      const target = found[via === "usb" ? 1 : 2];
+      await page.mouse.click(target.x, target.y);
+      await new Promise((r) => setTimeout(r, 1500));
+      return json({ clicked: `${via} connect`, notices: await page.evaluate<string[]>(PY_NOTICES) });
+    }),
+);
+
+server.registerTool(
+  "python_send",
+  {
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    description:
+      "Press the Python editor's round robot button at the bottom right, which sends the program to the connected robot (replaces the program on the robot). Connect first with python_connect. Only use it when the user asked to send or run the program.",
+    inputSchema: {},
+  },
+  () =>
+    run(async () => {
+      const page = await session.getPythonPage();
+      const button = page.locator(".commonButton").first();
+      if (!(await button.count())) throw new Error("Send button (.commonButton) not found on the Python editor: see python_screenshot.");
+      await button.click({ timeout: 10_000 });
+      await new Promise((r) => setTimeout(r, 4000));
+      return json({ clicked: "send", notices: await page.evaluate<string[]>(PY_NOTICES) });
+    }),
+);
+
 const shutdown = async () => {
   await session.close();
   process.exit(0);

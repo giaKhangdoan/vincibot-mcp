@@ -7,6 +7,9 @@ import { ExtensionBridge, EXTENSION_PORT } from "./extension-bridge.js";
 import { installHelper } from "./page-helper.js";
 
 export const VINCI_URL = process.env.VINCI_URL ?? "https://vinci.matatastudio.com/";
+/** The text-coding editor lives on its own page, beside the block editor. */
+export const PYTHON_URL = new URL("python/", VINCI_URL).href;
+const isBlockTab = (url: string) => url.startsWith(VINCI_URL) && !url.startsWith(PYTHON_URL);
 
 const READY_TIMEOUT_MS = 45_000;
 /** Chrome asks the user to "Allow" each new remote-debugging client; leave time to click it. */
@@ -78,6 +81,23 @@ export class VinciSession {
     );
   }
 
+  /** The Python editor tab (opened if none is). Attach and launch modes only. */
+  async getPythonPage(): Promise<Page> {
+    if (this.mode === "extension") throw new Error("The Python tools need VINCI_BROWSER=attach or launch (the extension bridge only reaches the block editor).");
+    await this.getPage(); // attaches (or launches) the browser first
+    const context = this.mode === "launch" ? this.context : this.browser?.contexts()[0];
+    if (!context) throw new Error("No browser window to open the Python editor in.");
+    let page = context.pages().find((p) => p.url().startsWith(PYTHON_URL));
+    if (!page) {
+      page = await context.newPage();
+      await page.goto(PYTHON_URL, { waitUntil: "domcontentloaded" });
+    }
+    await page.waitForSelector(".cm-content", { timeout: READY_TIMEOUT_MS }).catch(() => {
+      throw new Error(`The Python editor did not finish loading (${page!.url()}).`);
+    });
+    return page;
+  }
+
   /** Stop. Attach and extension modes only detach (the user's browser stays open); launch mode closes the browser it started. */
   async close(): Promise<void> {
     this.page = null;
@@ -123,7 +143,7 @@ export class VinciSession {
       context = first;
     }
     const pages = context.pages();
-    let page: Page | undefined = pages.find((p) => p.url().startsWith(VINCI_URL));
+    let page: Page | undefined = pages.find((p) => isBlockTab(p.url()));
     if (!page) {
       // A freshly launched browser opens one blank tab: use it rather than adding another.
       page = this.mode === "launch" ? pages.find((p) => p.url() === "about:blank") : undefined;

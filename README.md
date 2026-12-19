@@ -215,3 +215,9 @@ Everything that touches the site's internals (Redux store, Scratch VM, ScratchBl
 ## License
 
 [MIT](LICENSE)
+
+## Added in this fork
+
+- **For non-technical teachers:** [HUONG-DAN.md](HUONG-DAN.md) (Vietnamese) and a double-click installer, `cai-dat.cmd`.
+- **Python editor tools** for the separate text editor at `vinci.matatastudio.com/python/` (attach and launch modes only): `python_status`, `get_python`, `set_python`, `python_screenshot`, `python_connect` (USB or Bluetooth; the user picks the device in the browser chooser), `python_send` (presses the round robot button that sends the program), and `python_click`. Writing and reading code is verified; connecting and sending reach the robot but the page gives no confirmation text, so check the robot itself. The block-editor tab is now chosen so that an open `/python/` tab no longer confuses it.
+- [docs/tutorials-overview.md](docs/tutorials-overview.md): statistics of the 151 official tutorials and the blocks their sample programs use.
