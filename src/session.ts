@@ -90,7 +90,7 @@ export class VinciSession {
     let page = context.pages().find((p) => p.url().startsWith(PYTHON_URL));
     if (!page) {
       page = await context.newPage();
-      await page.goto(PYTHON_URL, { waitUntil: "domcontentloaded" });
+      await page.goto(PYTHON_URL, { waitUntil: "domcontentloaded", timeout: 90_000 });
     }
     await page.waitForSelector(".cm-content", { timeout: READY_TIMEOUT_MS }).catch(() => {
       throw new Error(`The Python editor did not finish loading (${page!.url()}).`);

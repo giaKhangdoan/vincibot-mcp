@@ -17,7 +17,8 @@ Robot programs start with a hat block such as matatacarEvents_whenRobotStart.
 Extensions (MOTOR = legoMotor, IR Remote = irc, TinyML = teachableMachine, IoT = iot, servos, sensors...) add blocks: they load automatically when a script uses their opcodes, and list_blocks with category=<extension id> loads one and shows its blocks.
 My Blocks: a script starting with {"op":"procedures_definition","args":{"PROCCODE":"shoot %s","ARGUMENTS":["power"]}} defines a block; call it with {"op":"procedures_call","args":{"PROCCODE":"shoot %s","INPUTS":[80]}}; inside the definition read an argument with {"op":"argument_reporter_string_number","args":{"VALUE":"power"}} (%b arguments: argument_reporter_boolean).
 open_sb3 also opens the site's .mc project files (e.g. the official tutorial programs).
-To run on the robot: upload_program (it asks the user to connect the robot first when needed), or connect_robot then upload_program.`;
+To run on the robot: upload_program (it asks the user to connect the robot first when needed), or connect_robot then upload_program.
+Python mode (separate tab vinci.matatastudio.com/python/, opened automatically; not available in extension mode): get_python / set_python, then python_connect (the user picks the robot in the browser chooser) and python_send, or python_send with code to set and send in one call. Python is MicroPython: modules motion, action, led_matrix, leds, audio, sensor, timer; programs start with @event.start def on_event_start(): ..., e.g. motion.move_position('forward', 10, 'cm'), motion.move_angle('left', 90, 'degrees'), leds.show_all(r, g, b), led_matrix.write('hi'), audio.say('hello'), audio.set_volume(80). python_send gives no confirmation text: ask the user whether the robot ran it.`;
 
 const session = new VinciSession();
 const editor = new Editor(session);
@@ -497,12 +498,13 @@ server.registerTool(
   {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     description:
-      "Press the Python editor's round robot button at the bottom right, which sends the program to the connected robot (replaces the program on the robot). Connect first with python_connect. Only use it when the user asked to send or run the program.",
-    inputSchema: {},
+      "Press the Python editor's round robot button at the bottom right, which sends the program to the connected robot (replaces the program on the robot). Connect first with python_connect. Optional code: replace the editor's program with it first (like set_python). Only use it when the user asked to send or run the program.",
+    inputSchema: { code: z.string().optional().describe("Complete Python program to set before sending") },
   },
-  () =>
+  ({ code }) =>
     run(async () => {
       const page = await session.getPythonPage();
+      if (code !== undefined) await page.evaluate(`(() => { const v = ${PY_VIEW}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(code)} } }); })()`);
       const button = page.locator(".commonButton").first();
       if (!(await button.count())) throw new Error("Send button (.commonButton) not found on the Python editor: see python_screenshot.");
       await button.click({ timeout: 10_000 });
